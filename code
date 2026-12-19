@@ -1,0 +1,240 @@
+# MJ2 v5-A B0 反转日·ATR 涨幅型 | 基于 v4 融合版
+# 卖出逻辑与 v4 完全相同；B1 未改；只给 B0 加"反转日质量"过滤，针对下跌趋势中接飞刀
+# --- v5 三个版本的区别（只差"反转日质量"的定义）---
+# v5-A ATR 涨幅型：当天收涨 ≥ 0.3 ATR（原版的 RSI slope 门槛换算下来只要约 0.06–0.2 个平均日波动，几乎任何阳线都算）
+# v5-B 收盘位置型：收盘位于当日振幅上部 40%，买方赢下当天（锤子线也包含在内）
+# v5-C 站上昨高型：收盘高于昨日最高价（最严，最接近右侧确认）
+# --- 作用范围 ---
+# 默认只过滤 J<25 区间的 B0：该区间不要求放量，接飞刀主要发生在这里；J 25–35 区本来就要求放量，不动
+# b0FilterAll = yes 可扩展到所有 B0；b0QualityOn = no 回到原版 B0（即 v4）
+# Scan_B0 同步使用过滤后的 B0
+# --- 颜色（同 v4）---
+# 买入：黄 = B0，绿 = B1，白 = 同框；卖出：青 = S0L 左侧，黄 = S0R 右侧，红 = S1
+declare lower;
+ 
+# ===== 1. 参数 =====
+input kPeriod    = 9;
+input kSmoothing = 3;
+input dSmoothing = 3;
+input rsiLength  = 14;
+ 
+# ===== 2. 阈值 =====
+input rsiSlopeThreshold = 0.3;
+input rsiExtremeSlope = 1.0;
+input volThreshold = 1.03;
+input volPercentAboveMA = 1.10;
+input volClimaxThreshold = 1.30;
+input jExtremeLow = 25;
+input jValueMax = 35;
+ 
+# 动态成交量门槛分界点
+input jDeepBottom = 15;
+ 
+# 布林带过滤参数
+input bbLength = 20;
+input bbStdDev = 2.0;
+input bbFilterPct = 20;
+ 
+# ===== 3. 显示开关 =====
+input showSignals = yes;
+ 
+# ===== 4. 卖出参数 =====
+input atrLength       = 14;
+input s0LRsiMin       = 72;    # S0L RSI 门槛（原版 = 70）
+input s0LStallFilter  = yes;   # S0L 需滞涨K线确认
+input s0LWickPct      = 0.33;  # 滞涨判定：上影线占当日振幅比例
+input s0LExtATR       = 1.0;   # S0L 收盘需高于 MA5 几倍 ATR（0 = 关闭）
+input s0LCooldown     = 5;     # S0L 冷却根数，最少1
+input s0RJHigh        = 70;    # S0R 近期 J 高位门槛
+input s0RLookback     = 3;     # S0R J/BB 高位回看根数（原版 = 1）
+input s0RBreakPrevLow = yes;   # S0R 收破昨日最低也算确认（原版 = no）
+input s0RPeakLen      = 5;     # 回撤基准：近几根的最高点
+input s0RDrawATR      = 1.0;   # 收破昨日最低时，需距最高点回撤几倍 ATR（0 = 不要求）
+input s0RCooldown     = 2;     # S0R 冷却根数，最少1
+input s1DropATR       = 0.5;   # S1 破位：单日跌幅≥几倍 ATR
+input s1DistClosePos  = 0.4;   # S1 出货：收盘位于当日区间下部的比例
+input s1DistATR       = 0.75;  # S1 出货：当日从最高点回落≥几倍 ATR（0 = 不要求）
+# ===== 5. B0 反转日质量（v5-A：ATR 涨幅型）=====
+input b0QualityOn = yes;   # no = 回到原版 B0
+input b0FilterAll = no;    # no = 只过滤 J<25 区；yes = 所有 B0 都过滤
+input b0UpATR     = 0.3;   # 当天收涨需 ≥ 几倍 ATR
+ 
+# =========================
+# 指标基础计算
+# =========================
+def hh  = Highest(high, kPeriod);
+def ll  = Lowest(low, kPeriod);
+def rsv = if hh != ll then (close - ll) / (hh - ll) * 100 else 50;
+def K   = CompoundValue(1, ((kSmoothing - 1) * K[1] + rsv) / kSmoothing, 50);
+def D   = CompoundValue(1, ((dSmoothing - 1) * D[1] + K) / dSmoothing, 50);
+def JValue = 3 * K - 2 * D;
+ 
+def rsiValue = RSI(Length = rsiLength, Price = close);
+def rsiSlope = rsiValue - rsiValue[1];
+ 
+def atr = MovingAverage(AverageType.WILDERS, TrueRange(high, close, low), atrLength);
+ 
+# =========================
+# 均线系统计算
+# =========================
+def ma5 = Average(close, 5);
+ 
+# =========================
+# 成交量计算
+# =========================
+def volMA10 = Average(volume, 10);
+def currentVol = volume;
+ 
+def isVolStrong = currentVol >= (volMA10 * volPercentAboveMA);
+def isVolClimax = currentVol >= (volMA10 * volClimaxThreshold);
+ 
+def isVolDynamic =
+    if JValue < jDeepBottom then currentVol >= volMA10
+    else if JValue < jExtremeLow then currentVol >= (volMA10 * volThreshold)
+    else currentVol >= (volMA10 * volPercentAboveMA);
+ 
+# =========================
+# K线形态（卖出专用）
+# =========================
+def barRange   = high - low;
+def upperWick  = high - Max(open, close);
+def wickRatio  = if barRange > 0 then upperWick / barRange else 0;
+def closePos   = if barRange > 0 then (close - low) / barRange else 0.5;
+def isStallBar = wickRatio >= s0LWickPct or close < open;
+ 
+# =========================
+# 布林带位置
+# =========================
+def bbMid   = Average(close, bbLength);
+def bbSD    = StDev(close, bbLength);
+def bbUpper = bbMid + bbStdDev * bbSD;
+ 
+def bbDistPctPrev = if (bbUpper[1] - bbMid[1]) != 0
+                    then (close[1] - bbMid[1]) / (bbUpper[1] - bbMid[1]) * 100
+                    else 0;
+ 
+def bbDistPctHighPrev = if (bbUpper[1] - bbMid[1]) != 0
+                        then (high[1] - bbMid[1]) / (bbUpper[1] - bbMid[1]) * 100
+                        else 0;
+ 
+def bbBuyOk     = bbDistPctPrev < -bbFilterPct;
+def bbSellOk_S1 = (bbDistPctPrev > bbFilterPct) or (bbDistPctHighPrev > bbFilterPct);
+ 
+# =========================
+# 核心信号逻辑（买入，未改动）
+# =========================
+def jSlope = JValue - JValue[1];
+ 
+def mainTrigger = (rsiSlope > rsiExtremeSlope) or (jSlope > 0 and rsiSlope > rsiSlopeThreshold);
+def divergenceTrigger = (jSlope <= 0 and JValue < jExtremeLow and rsiSlope > rsiSlopeThreshold and isVolDynamic);
+ 
+def B0_Condition = (JValue < jExtremeLow and (mainTrigger or divergenceTrigger)) or
+                   (JValue >= jExtremeLow and JValue < jValueMax and mainTrigger and isVolStrong);
+ 
+def B1_Condition = (rsiValue > 50 or rsiSlope > 2) and rsiSlope > 0 and JValue crosses above 20 and isVolStrong;
+ 
+# --- v5-A：B0 反转日质量 = 当天涨幅够大 ---
+def b0Quality   = (close - close[1]) >= b0UpATR * atr;
+def b0QualityOk = !b0QualityOn or b0Quality or (!b0FilterAll and JValue >= jExtremeLow);
+ 
+# =================================================================
+# 卖出逻辑（v4）
+# 注：TOS 的 RSI 为 Wilder 平均，rsiSlope > 0 等价于收涨，<= 0 等价于收跌/平
+# =================================================================
+ 
+# --- S1：放量卖出（红）---
+def jHasBeenHigh = Highest(JValue[1], 3);
+ 
+# 路径A 放量破位：跌破 MA5 + （单日跌≥0.5 ATR 或 跌破前3天最低收盘）+ 放量
+def s1Breakdown = (close < ma5)
+                  and ((close <= close[1] - s1DropATR * atr) or (close < Lowest(close[1], 3)))
+                  and isVolStrong;
+ 
+# 路径B 高位放量出货：J回落 + 爆量 + 收在当日区间下部 + 从最高点回落够深
+def s1Distribution = jSlope < 0
+                     and JValue > 35
+                     and isVolClimax
+                     and closePos <= s1DistClosePos
+                     and (high - close) >= s1DistATR * atr;
+ 
+def S1_Condition = jHasBeenHigh > 60
+                   and (s1Breakdown or s1Distribution)
+                   and rsiSlope <= 0;
+ 
+def S1_final = S1_Condition and bbSellOk_S1;
+ 
+# --- S0L：左侧动能衰竭（青）---
+# 连涨两天、第二天 J 与 RSI 升幅都缩小 + RSI 过热 + 滞涨K线 + 价格真正拉伸，冷却期内只发第一个
+def s0LCore = rsiValue >= s0LRsiMin
+              and jSlope > 0 and rsiSlope > 0
+              and jSlope < jSlope[1] and rsiSlope < rsiSlope[1];
+ 
+def s0LExtOk = s0LExtATR <= 0 or close >= ma5 + s0LExtATR * atr;
+ 
+def s0LRaw = s0LCore and (!s0LStallFilter or isStallBar) and s0LExtOk;
+ 
+def S0L_final = s0LRaw and Sum(s0LRaw, s0LCooldown)[1] == 0;
+ 
+# --- S0R：右侧转弱确认（黄）---
+# 近期 J 曾在高位 + 今天 J 掉头且收跌 + （收破 MA5 或 有效收破昨日最低），不与 S1 重复
+def jRecentHigh    = Highest(JValue[1], s0RLookback);
+def bbRecentHigh   = Highest(bbDistPctHighPrev, s0RLookback);
+def peakHigh       = Highest(high, s0RPeakLen);
+def prevLowBreakOk = s0RBreakPrevLow and close < low[1] and close <= peakHigh - s0RDrawATR * atr;
+def s0RPriceBreak  = close < ma5 or prevLowBreakOk;
+ 
+def s0RRaw = !S1_final
+             and jRecentHigh > s0RJHigh
+             and jSlope < 0 and rsiSlope < 0
+             and rsiValue >= 50
+             and s0RPriceBreak
+             and bbRecentHigh > bbFilterPct;
+ 
+def S0R_final = s0RRaw
+                and Sum(s0RRaw, s0RCooldown)[1] == 0
+                and Sum(S1_final, s0RCooldown)[1] == 0;
+ 
+# =========================
+# 买入位置与质量过滤（v5：B0 新增反转日质量）
+# =========================
+def B1 = B1_Condition and bbBuyOk;
+def B0_raw = B0_Condition and b0QualityOk and bbBuyOk;   # v5：加反转日质量过滤；不被B1压制，专供画箭头用
+def B0_final = !B1 and B0_raw;                # 保持原始排他定义，专供 Scan_B0 用
+def BothBuy = B0_raw and B1;                  # B0与B1同框 = 双重确认强买入信号
+ 
+# =========================
+# 绘图
+# =========================
+plot J = JValue;
+J.SetDefaultColor(Color.MAGENTA);
+J.SetLineWeight(2);
+ 
+plot B0Arrow = if showSignals and B0_raw then JValue - 4 else Double.NaN;
+B0Arrow.SetPaintingStrategy(PaintingStrategy.ARROW_UP);
+B0Arrow.AssignValueColor(if BothBuy then Color.WHITE else Color.YELLOW);
+B0Arrow.SetLineWeight(2);
+ 
+plot B1Arrow = if showSignals and B1 then JValue - 4 else Double.NaN;
+B1Arrow.SetPaintingStrategy(PaintingStrategy.ARROW_UP);
+B1Arrow.AssignValueColor(if BothBuy then Color.WHITE else Color.UPTICK);
+B1Arrow.SetLineWeight(2);
+ 
+plot S0LArrow = if showSignals and S0L_final then JValue + 4 else Double.NaN;
+S0LArrow.SetPaintingStrategy(PaintingStrategy.ARROW_DOWN);
+S0LArrow.SetDefaultColor(Color.CYAN);
+S0LArrow.SetLineWeight(2);
+ 
+plot S0RArrow = if showSignals and S0R_final then JValue + 4 else Double.NaN;
+S0RArrow.SetPaintingStrategy(PaintingStrategy.ARROW_DOWN);
+S0RArrow.SetDefaultColor(Color.YELLOW);
+S0RArrow.SetLineWeight(2);
+ 
+plot S1Arrow = if showSignals and S1_final then JValue + 4 else Double.NaN;
+S1Arrow.SetPaintingStrategy(PaintingStrategy.ARROW_DOWN);
+S1Arrow.SetDefaultColor(Color.RED);
+S1Arrow.SetLineWeight(2);
+ 
+# 专供 Scan 扫描选股调用的布尔输出（使用过滤后的 B0）
+plot Scan_B0 = B0_final;
+Scan_B0.Hide();
+ 
