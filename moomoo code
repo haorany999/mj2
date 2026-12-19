@@ -1,13 +1,13 @@
 {MJ2 V5-A | MOOMOO 版，由 THINKSCRIPT V5-A 逐条转换，已删除 SCAN_B0}
 {副图指标。买入：黄▲ = B0，绿▲ = B1，白▲ = B0 与 B1 同框}
-{卖出：青▼ = S0L 左侧预警，黄▼ = S0R 右侧确认，红▼ = S1 放量卖出（三者互斥）}
+{卖出：黄▼ = S0R 右侧确认，红▼ = S1 放量卖出（两者互斥）；原来的青▼ S0L 左侧过热预警出现太少，已并入灰▼（判断条件不变）}
 {所有参数已写成常量，不需要在"参数设置"里填值；要调参数，直接改下面的数字}
 {本版：布林带标准差改为与 TOS 一致的算法；内置 0/50/100 三条虚线}
 {v5A+（2026-12-19）在原版基础上新增 2 种灰色标记（灰色 = 辅助信息，不是买卖点）：}
 {  灰▲ = 候选底：当天收盘时看起来可能是底，还没确认}
 {  灰▼ = 候选顶：当天收盘时看起来可能是顶，还没确认}
 {对原版的改动只有两处：① S0L 冷却改为只数画出来的青▼（修连环吞）；② S0R 的"RSI≥50"放宽为"今天 RSI≥50 或前 3 根内 RSI 曾≥55"}
-{想回到原版：S0L 段删掉 S0L1 到 S0L8 这 8 行，最后一行里的 S0L8 改成 S0LRAW；S0R 段把 (RSIV>=50 OR RSIHI3>=55) 换回 RSIV>=50；删掉 v5A+ 各段和最后 2 行 DRAWTEXT}
+{想回到原版：S0L 段删掉 S0L1 到 S0L8 这 8 行，最后一行里的 S0L8 改成 S0LRAW；S0R 段把 (RSIV>=50 OR RSIHI3>=55) 换回 RSIV>=50；删掉 v5A+ 各段和最后 2 行 DRAWTEXT，再在红▼ 那行后面加回 DRAWTEXT(S0L,JV+4,'▼'),COLORCYAN}
 {所有标记在当天收盘前都是临时的，盘中可能出现又消失，以收盘为准；盘中成交量还没走完，盘中看到的灰▲/灰▼ 收盘后可能变成彩色箭头}
 {以下回测数字全部来自 QQQ 2025/10–2026/12 一段样本（9 个底、6 个顶），样本很小，只说明方向，不保证换股票或换时间也一样}
 
@@ -134,7 +134,8 @@ WARN:=WRAW AND (REF(COUNT(WRAW,2),1)=0 OR L<=REF(LLV(L,2),1)-0.3*ATRV);
 {不用 RSI 卡门槛：6 个真顶里 5 个 RSI 只有 58–70，青▼（要 RSI≥72）抓不到；另一个（2026/6/3）RSI 77，但卡在青▼ 的其他条件上}
 {回测：6 个顶全部在顶当天标出（1 个提前 2 天）；共约 22 个；慢涨行情里会有误报}
 {参数上下各调一档（81 种组合）仍能抓到 4–6 个顶，不会因为某个数差一点就整体失效}
-TOPW:=H>=HHV(H,20)*0.99 AND JV>=80 AND STALL AND CPOS<=0.5 AND NOT(S0L) AND NOT(S0R) AND NOT(S1);
+{原青▼ S0L（急涨过热、RSI≥72）也画成灰▼，不再单独用青色}
+TOPW:=(H>=HHV(H,20)*0.99 AND JV>=80 AND STALL AND CPOS<=0.5 AND NOT(S0R) AND NOT(S1)) OR S0L;
 
 {===== 绘图 =====}
 LV0:0,DOTLINE,COLORGRAY;
@@ -144,7 +145,6 @@ J:JV,COLORMAGENTA,LINETHICK2;
 DRAWTEXT(B0RAW AND NOT(BOTHBUY),JV-4,'▲'),COLORYELLOW;
 DRAWTEXT(B1 AND NOT(BOTHBUY),JV-4,'▲'),COLORGREEN;
 DRAWTEXT(BOTHBUY,JV-4,'▲'),COLORWHITE;
-DRAWTEXT(S0L,JV+4,'▼'),COLORCYAN;
 DRAWTEXT(S0R,JV+4,'▼'),COLORYELLOW;
 DRAWTEXT(S1,JV+4,'▼'),COLORRED;
 DRAWTEXT(WARN,JV-4,'▲'),COLORGRAY;
