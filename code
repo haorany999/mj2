@@ -1,5 +1,6 @@
-# MJ2 v5-A B0 反转日·ATR 涨幅型 | 基于 v4 融合版
-# 卖出逻辑与 v4 完全相同；B1 未改；只给 B0 加"反转日质量"过滤，针对下跌趋势中接飞刀
+# MJ2 v5A+ | 基于 v5-A（B0 反转日·ATR 涨幅型，v4 融合版）
+# v5-A：卖出逻辑与 v4 相同；B1 未改；只给 B0 加"反转日质量"过滤，针对下跌趋势中接飞刀
+# v5A+：卖出改了两处（S0L 冷却、S0R 的 RSI 条件），另加 4 种灰色标记，详见下方 v5A+ 说明
 # --- v5 三个版本的区别（只差"反转日质量"的定义）---
 # v5-A ATR 涨幅型：当天收涨 ≥ 0.3 ATR（原版的 RSI slope 门槛换算下来只要约 0.06–0.2 个平均日波动，几乎任何阳线都算）
 # v5-B 收盘位置型：收盘位于当日振幅上部 40%，买方赢下当天（锤子线也包含在内）
@@ -10,6 +11,20 @@
 # Scan_B0 同步使用过滤后的 B0
 # --- 颜色（同 v4）---
 # 买入：黄 = B0，绿 = B1，白 = 同框；卖出：青 = S0L 左侧，黄 = S0R 右侧，红 = S1
+#
+# ===== v5A+（2026-12-19）：与 Moomoo 版 MJ2_v5A_plus 逻辑一致（TOS 青▼ 冷却为精确计算；Moomoo 为 9 层近似，只有一段连续过热里画出 6 个以上青▼ 才会少画）=====
+# 新增 4 种灰色标记（灰色 = 辅助信息，不是买卖点）：
+#   灰▲（J 线下方箭头）= 候选底：当天收盘时看起来可能是底，还没确认
+#   灰▼（J 线上方箭头）= 候选顶：当天收盘时看起来可能是顶，还没确认
+#   J 线上方 灰■ = 买点失效：最近一个彩色买点（黄/白/绿▲）的底被收盘跌破（Moomoo 版画成 ×，TOS 没有 × 形状，用方块）
+#   J 线下方 灰■ = 卖点失效：最近一个彩色卖点（青/黄/红▼）的顶被收盘突破
+# 对原有逻辑只改两处：
+#   ① S0L 冷却改为只数"画出来的"青▼（原来数的是条件成立，会连环吞）
+#   ② S0R 的"RSI≥50"放宽为"今天 RSI≥50 或前 s0RLookback 根（默认 3）内 RSI 曾 ≥ s0RRsiAlt（默认 55）"（顶部第一天大跌有时会把 RSI 砸到 50 以下，导致整段下跌没有黄▼，例：2026/6/23 RSI 48.8）
+#      注意 s0RLookback 同时控制 S0R 的 J 高位和布林回看；S0R 自身的 2 根冷却仍按原版数条件成立（未改）；因此极少数情况下会挡掉一个原版会画的黄▼（随机测试约万分之一）
+# B0、B1、S1、Scan_B0 一字未动；showGrayMarks = no 可隐藏全部灰色标记
+# 所有标记在当天收盘前都是临时的；盘中成交量没走完，盘中的灰▲/灰▼ 收盘后可能变成彩色箭头
+# 回测数字均来自 QQQ 2025/10–2026/12 一段样本（9 个底、6 个顶），样本很小，只说明方向
 declare lower;
  
 # ===== 1. 参数 =====
@@ -58,6 +73,17 @@ input s1DistATR       = 0.75;  # S1 出货：当日从最高点回落≥几倍 A
 input b0QualityOn = yes;   # no = 回到原版 B0
 input b0FilterAll = no;    # no = 只过滤 J<25 区；yes = 所有 B0 都过滤
 input b0UpATR     = 0.3;   # 当天收涨需 ≥ 几倍 ATR
+# ===== 6. v5A+ 参数 =====
+input s0RRsiAlt     = 55;    # S0R：前 s0RLookback 根内 RSI 曾达到此值，也算"刚从强势区掉下来"
+input showGrayMarks = yes;   # no = 隐藏全部灰色标记
+input warnJMax      = 15;    # 灰▲：J 低于此值
+input warnLowLen    = 10;    # 灰▲：最低价是近几根的最低
+input topHighLen    = 20;    # 灰▼：最高价接近近几根的最高价
+input topNearPct    = 0.99;  # 灰▼：最高价 ≥ 近 topHighLen 根最高价 × 此值
+input topJMin       = 80;    # 灰▼：J 至少多少
+input topClosePos   = 0.5;   # 灰▼：收盘位于当日振幅的下部比例
+input failBaseLen   = 5;     # 失效：信号那天及前 (failBaseLen-1) 天的最低/最高价作为"底/顶"
+input failLookback  = 9;     # 失效：只盯 0~failLookback 根以内最近的那个彩色信号
  
 # =========================
 # 指标基础计算
@@ -173,7 +199,12 @@ def s0LExtOk = s0LExtATR <= 0 or close >= ma5 + s0LExtATR * atr;
  
 def s0LRaw = s0LCore and (!s0LStallFilter or isStallBar) and s0LExtOk;
  
-def S0L_final = s0LRaw and Sum(s0LRaw, s0LCooldown)[1] == 0;
+# v5A+：原写法 Sum(s0LRaw, s0LCooldown)[1] == 0 数的是"条件成立"，条件隔一两天连续成立会一直被挡（连环吞）
+# 改为数"画出来的"青▼：s0LSince = 距上一个画出的青▼ 的根数，大于冷却根数才允许再画
+# 图表最左边几根的 RSI/ATR 还没算出来（NaN），递归变量一旦变 NaN 会一直是 NaN，所以先把 NaN 当成"不成立"
+def s0LRawOk  = if IsNaN(s0LRaw) then 0 else s0LRaw;
+def s0LSince  = CompoundValue(1, if s0LRawOk[1] and s0LSince[1] > s0LCooldown then 1 else s0LSince[1] + 1, s0LCooldown + 1);
+def S0L_final = s0LRawOk and s0LSince > s0LCooldown;
  
 # --- S0R：右侧转弱确认（黄）---
 # 近期 J 曾在高位 + 今天 J 掉头且收跌 + （收破 MA5 或 有效收破昨日最低），不与 S1 重复
@@ -183,10 +214,11 @@ def peakHigh       = Highest(high, s0RPeakLen);
 def prevLowBreakOk = s0RBreakPrevLow and close < low[1] and close <= peakHigh - s0RDrawATR * atr;
 def s0RPriceBreak  = close < ma5 or prevLowBreakOk;
  
+# v5A+：下面的 RSI 条件原为 rsiValue >= 50
 def s0RRaw = !S1_final
              and jRecentHigh > s0RJHigh
              and jSlope < 0 and rsiSlope < 0
-             and rsiValue >= 50
+             and (rsiValue >= 50 or Highest(rsiValue[1], s0RLookback) >= s0RRsiAlt)
              and s0RPriceBreak
              and bbRecentHigh > bbFilterPct;
  
@@ -201,6 +233,37 @@ def B1 = B1_Condition and bbBuyOk;
 def B0_raw = B0_Condition and b0QualityOk and bbBuyOk;   # v5：加反转日质量过滤；不被B1压制，专供画箭头用
 def B0_final = !B1 and B0_raw;                # 保持原始排他定义，专供 Scan_B0 用
 def BothBuy = B0_raw and B1;                  # B0与B1同框 = 双重确认强买入信号
+ 
+# =========================
+# v5A+ 灰色标记（只加不改，不影响任何原有信号）
+# =========================
+# 灰▲ 候选底：J 低 + 最低价是近 10 根最低（含持平）+ 收在布林中轨下方 + 当天不是彩色买点、也不是黄▼
+# 当天同时出红▼（放量砸下来）时两个都画：意思是"放量杀跌，但这根可能就是底"（例：2026/1/20 正是底）
+# 回测：9 个底全部在底当天或前一天标出（最后一个 12/15 之后只有 3 根 K 线，确认度较低）；常比黄▲ 早一两根；底部常连续出 2–3 个
+def warnBottom = JValue < warnJMax and low <= Lowest(low, warnLowLen) and close < bbMid
+                 and !B0_raw and !B1 and !S0R_final;
+ 
+# 灰▼ 候选顶：最高价在近 20 根最高价 1% 以内 + J 高位 + 滞涨K线 + 收在当日振幅下半部 + 当天不是彩色卖点
+# 不用 RSI 卡门槛：6 个真顶里 5 个 RSI 只有 58–70，青▼（要 RSI≥72）抓不到
+# 回测：6 个顶全部在顶当天标出（1 个提前 2 天）；慢涨行情里会有误报
+def warnTop = high >= Highest(high, topHighLen) * topNearPct and JValue >= topJMin
+              and isStallBar and closePos <= topClosePos
+              and !S0L_final and !S0R_final and !S1_final;
+ 
+# 买点失效：盯住 0~9 根内最近的彩色买点（黄/白/绿▲），底 = 那天及前 4 天最低价；收盘跌破只标第一根（收回后再跌破会再标一次）；出新买点就改盯新的底
+def buySig  = if IsNaN(B0_raw or B1) then 0 else (B0_raw or B1);   # NaN 当成不成立，防止递归变量卡死
+def buyBase = CompoundValue(1, if buySig then Lowest(low, failBaseLen) else buyBase[1], 0);
+def buyAge  = CompoundValue(1, if buySig then 0 else buyAge[1] + 1, 9999);
+def buyBrk  = buyAge <= failLookback and buyBase > 0 and close < buyBase;
+def buyFail = buyBrk and !buyBrk[1];
+ 
+# 卖点失效：盯住 0~9 根内最近的彩色卖点（青/黄/红▼），顶 = 那天及前 4 天最高价；收盘突破只标第一根（跌回后再突破会再标一次）；出新卖点就改盯新的顶
+# 单独一个失效标记：之后涨跌样本太少，方向不确定，不代表趋势安全
+def sellSig  = if IsNaN(S0L_final or S0R_final or S1_final) then 0 else (S0L_final or S0R_final or S1_final);   # 同上
+def sellBase = CompoundValue(1, if sellSig then Highest(high, failBaseLen) else sellBase[1], 0);
+def sellAge  = CompoundValue(1, if sellSig then 0 else sellAge[1] + 1, 9999);
+def sellBrk  = sellAge <= failLookback and sellBase > 0 and close > sellBase;
+def sellFail = sellBrk and !sellBrk[1];
  
 # =========================
 # 绘图
@@ -234,7 +297,27 @@ S1Arrow.SetPaintingStrategy(PaintingStrategy.ARROW_DOWN);
 S1Arrow.SetDefaultColor(Color.RED);
 S1Arrow.SetLineWeight(2);
  
+# --- v5A+ 灰色标记 ---
+plot WarnBottomArrow = if showSignals and showGrayMarks and warnBottom then JValue - 4 else Double.NaN;
+WarnBottomArrow.SetPaintingStrategy(PaintingStrategy.ARROW_UP);
+WarnBottomArrow.SetDefaultColor(Color.GRAY);
+WarnBottomArrow.SetLineWeight(2);
+ 
+plot WarnTopArrow = if showSignals and showGrayMarks and warnTop then JValue + 4 else Double.NaN;
+WarnTopArrow.SetPaintingStrategy(PaintingStrategy.ARROW_DOWN);
+WarnTopArrow.SetDefaultColor(Color.GRAY);
+WarnTopArrow.SetLineWeight(2);
+ 
+plot BuyFailMark = if showSignals and showGrayMarks and buyFail then JValue + 18 else Double.NaN;
+BuyFailMark.SetPaintingStrategy(PaintingStrategy.SQUARES);
+BuyFailMark.SetDefaultColor(Color.GRAY);
+BuyFailMark.SetLineWeight(3);
+ 
+plot SellFailMark = if showSignals and showGrayMarks and sellFail then JValue - 18 else Double.NaN;
+SellFailMark.SetPaintingStrategy(PaintingStrategy.SQUARES);
+SellFailMark.SetDefaultColor(Color.GRAY);
+SellFailMark.SetLineWeight(3);
+ 
 # 专供 Scan 扫描选股调用的布尔输出（使用过滤后的 B0）
 plot Scan_B0 = B0_final;
 Scan_B0.Hide();
- 
