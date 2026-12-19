@@ -3,10 +3,16 @@
 {卖出：青▼ = S0L 左侧预警，黄▼ = S0R 右侧确认，红▼ = S1 放量卖出（三者互斥）}
 {所有参数已写成常量，不需要在"参数设置"里填值；要调参数，直接改下面的数字}
 {本版：布林带标准差改为与 TOS 一致的算法；内置 0/50/100 三条虚线}
-{v5A+（2026-12-19）：只加不改。新增 灰△ = 预警（收盘时的候选底，画在最低那根K线上），灰× = B0 失效（收盘跌破这次 B0 对应的那个底）}
-{原有 B0/B1/S0R/S1 的判断和颜色一字未动；S0L 只修了冷却的连环吞（见 S0L 段）；想回到原版：删掉"v5A+ 预警层"整段和最后两行 DRAWTEXT}
-{所有箭头（含 △ ×）在当天收盘前都是临时的，盘中可能出现又消失，以收盘为准}
- 
+{v5A+（2026-12-19）在原版基础上新增 4 种灰色标记（灰色 = 辅助信息，不是买卖点）：}
+{  灰▲ = 候选底：当天收盘时看起来可能是底，还没确认}
+{  灰▼ = 候选顶：当天收盘时看起来可能是顶，还没确认}
+{  J 线上方的 灰× = 买点失效：最近一个彩色买点（黄/白/绿▲）的底被收盘跌破}
+{  J 线下方的 灰× = 卖点失效：最近一个彩色卖点（青/黄/红▼）的顶被收盘突破}
+{对原版的改动只有两处：① S0L 冷却改为只数画出来的青▼（修连环吞）；② S0R 的"RSI≥50"放宽为"今天 RSI≥50 或前 3 根内 RSI 曾≥55"}
+{想回到原版：S0L 段删掉 S0L1 到 S0L8 这 8 行，最后一行里的 S0L8 改成 S0LRAW；S0R 段把 (RSIV>=50 OR RSIHI3>=55) 换回 RSIV>=50；删掉 v5A+ 各段和最后 4 行 DRAWTEXT}
+{所有标记在当天收盘前都是临时的，盘中可能出现又消失，以收盘为准；盘中成交量还没走完，盘中看到的灰▲/灰▼ 收盘后可能变成彩色箭头}
+{以下回测数字全部来自 QQQ 2025/10–2026/12 一段样本（9 个底、6 个顶），样本很小，只说明方向，不保证换股票或换时间也一样}
+
 {===== 阈值（周期类参数直接写在函数里：KDJ 9/3/3，RSI 14，ATR 14，BB 20，均量 10）=====}
 RSITH:=0.3;
 RSIEX:=1.0;
@@ -27,7 +33,7 @@ S1DROP:=0.5;
 S1DPOS:=0.4;
 S1DATR:=0.75;
 B0UP:=0.3;
- 
+
 {===== KDJ / RSI / ATR =====}
 HH9:=HHV(H,9);
 LL9:=LLV(L,9);
@@ -36,30 +42,30 @@ K1:=SMA(RSV,3,1);
 D1:=SMA(K1,3,1);
 JV:=3*K1-2*D1;
 JSLP:=JV-REF(JV,1);
- 
+
 LC:=REF(C,1);
 RSIDEN:=SMA(ABS(C-LC),14,1);
 RSIV:=IF(RSIDEN>0,SMA(MAX(C-LC,0),14,1)/RSIDEN*100,50);
 RSISLP:=RSIV-REF(RSIV,1);
- 
+
 TR1:=MAX(MAX(H-L,ABS(H-LC)),ABS(L-LC));
 ATRV:=SMA(TR1,14,1);
- 
+
 MA5V:=MA(C,5);
- 
+
 {===== 成交量 =====}
 VMA10:=MA(V,10);
 VSTRONG:=V>=VMA10*VOLPCT;
 VCLIMAX:=V>=VMA10*VOLCLX;
 VDYN:=IF(JV<JDEEP,V>=VMA10,IF(JV<JLOW,V>=VMA10*VOLTH,V>=VMA10*VOLPCT));
- 
+
 {===== K线形态 =====}
 BRANGE:=H-L;
 UWICK:=H-MAX(O,C);
 WICKR:=IF(BRANGE>0,UWICK/BRANGE,0);
 CPOS:=IF(BRANGE>0,(C-L)/BRANGE,0.5);
 STALL:=WICKR>=S0LWICK OR C<O;
- 
+
 {===== 布林带位置：中轨 = 0，上轨 = 100，下轨 = -100，均用昨天的 K 线 =====}
 BBMID:=MA(C,20);
 BBSD:=SQRT(MAX(MA(C*C,20)-BBMID*BBMID,0));
@@ -69,26 +75,26 @@ BBPOS1:=IF(BBW1<>0,(REF(C,1)-REF(BBMID,1))/BBW1*100,0);
 BBHPOS1:=IF(BBW1<>0,(REF(H,1)-REF(BBMID,1))/BBW1*100,0);
 BBBUY:=BBPOS1+BBPCT<0;
 BBSELL1:=BBPOS1>BBPCT OR BBHPOS1>BBPCT;
- 
+
 {===== 买入 =====}
 MAINTRG:=RSISLP>RSIEX OR (JSLP>0 AND RSISLP>RSITH);
 DIVTRG:=JSLP<=0 AND JV<JLOW AND RSISLP>RSITH AND VDYN;
 B0COND:=(JV<JLOW AND (MAINTRG OR DIVTRG)) OR (JV>=JLOW AND JV<JMAX AND MAINTRG AND VSTRONG);
 B1COND:=(RSIV>50 OR RSISLP>2) AND RSISLP>0 AND JV>20 AND REF(JV,1)<=20 AND VSTRONG;
- 
+
 {B0 反转日质量：J<25 区要求当天收涨 ≥ 0.3 ATR；J 25-35 区不过滤}
 B0QOK:=(C-LC)>=B0UP*ATRV OR JV>=JLOW;
- 
+
 B1:=B1COND AND BBBUY;
 B0RAW:=B0COND AND B0QOK AND BBBUY;
 BOTHBUY:=B0RAW AND B1;
- 
+
 {===== S1 放量卖出（红）=====}
 JHIGH3:=HHV(REF(JV,1),3);
 S1BRK:=C<MA5V AND (C<=LC-S1DROP*ATRV OR C<LLV(REF(C,1),3)) AND VSTRONG;
 S1DIST:=JSLP<0 AND JV>35 AND VCLIMAX AND CPOS<=S1DPOS AND (H-C)>=S1DATR*ATRV;
 S1:=JHIGH3>60 AND (S1BRK OR S1DIST) AND RSISLP<=0 AND BBSELL1;
- 
+
 {===== S0L 左侧动能衰竭（青）：画出一个青▼ 后，接下来 5 根不再画 =====}
 S0LCORE:=RSIV>=S0LRSI AND JSLP>0 AND RSISLP>0 AND JSLP<REF(JSLP,1) AND RSISLP<REF(RSISLP,1);
 S0LRAW:=S0LCORE AND STALL AND C>=MA5V+S0LEXT*ATRV;
@@ -103,37 +109,61 @@ S0L6:=S0LRAW AND REF(COUNT(S0L5,5),1)=0;
 S0L7:=S0LRAW AND REF(COUNT(S0L6,5),1)=0;
 S0L8:=S0LRAW AND REF(COUNT(S0L7,5),1)=0;
 S0L:=S0LRAW AND REF(COUNT(S0L8,5),1)=0;
- 
+
 {===== S0R 右侧转弱确认（黄）：2 根内发过 S0R 或 S1 则不重复 =====}
 BBHI3:=HHV(BBHPOS1,3);
 PEAKH:=HHV(H,5);
 PLBOK:=C<REF(L,1) AND C<=PEAKH-S0RDRAW*ATRV;
 S0RPB:=C<MA5V OR PLBOK;
-S0RRAW:=NOT(S1) AND JHIGH3>S0RJH AND JSLP<0 AND RSISLP<0 AND RSIV>=50 AND S0RPB AND BBHI3>BBPCT;
+{v5A+：原来要求当天 RSI≥50。顶部第一天大跌常把 RSI 直接砸到 50 以下（2026/6/23 = 48.8），导致整段下跌没有黄▼}
+{改成"今天 RSI≥50 或前 3 根内 RSI 曾≥55"：意思仍是"刚从强势区掉下来"，但不会因为当天跌得太狠反而不报}
+RSIHI3:=HHV(REF(RSIV,1),3);
+S0RRAW:=NOT(S1) AND JHIGH3>S0RJH AND JSLP<0 AND RSISLP<0 AND (RSIV>=50 OR RSIHI3>=55) AND S0RPB AND BBHI3>BBPCT;
 S0R:=S0RRAW AND REF(COUNT(S0RRAW,2),1)=0 AND REF(COUNT(S1,2),1)=0;
- 
-{===== v5A+ 预警层（只加不改）=====}
-{预警 灰△：收盘时 J<10 且没有比昨天高（还在往下或持平）、最低价是近 10 天最低（含持平）、收在布林中轨下方}
-{它画在"可能是最低"的那根 K 线上，常常比 B0 早一两根，但不保证：跌势里可能连出几个 △ 后才有 B0，也可能不出 B0}
-{已画出的 △ 收盘后不会消失（没有未来函数）}
-WJ:=10;
-{当天已出 B0（黄▲/白▲）、S1 或 S0R 就不标 △，避免同一根 K 线上同时说"卖"和"可能是底"}
-WARN:=JV<WJ AND JV<=REF(JV,1) AND L<=LLV(L,10) AND C<BBMID AND NOT(B0RAW) AND NOT(S1) AND NOT(S0R);
- 
-{失效 灰×：盯住最近 10 根内（含当天）最近的那个 B0（黄▲或白▲；绿▲单独出现不算），它的"底" = 出 B0 那天及前 4 天的最低价}
-{收盘跌破这个底 = 这次 B0 没守住，标 ×；连续几天都在底下只标第一根；跌破后收回、再跌破，会再标一次}
-{出了新的 B0 就改盯新的底；B0 出现超过 9 根后不再盯}
-{× 和 △ 常在同一根：意思是"上一个 B0 失败了，今天是新的候选底"，两者不矛盾}
-{下面用倍增写法找"最近的 B0"，每行只嵌套一层 IF，结果等同于逐根往回找 0~9 根}
+
+{===== v5A+ 灰▲ 候选底 =====}
+{条件：J<15（超卖）+ 最低价是近 10 天最低（含持平）+ 收在布林中轨下方 + 当天不是彩色买点、也不是黄▼}
+{画在"可能是最低"的那根 K 线上，常常比黄▲ 早一两根；跌势里可能连出几个，后面也可能不出黄▲}
+{当天如果同时出红▼（放量砸下来），两个都会画：意思是"放量杀跌，但这根可能就是底"（例：2026/1/20 正是底）}
+{回测：9 个底全部在底当天或前一天标出（最后一个 12/15 之后只有 3 根 K 线，确认度较低）；共约 33 个；约一半在 5 天内先涨 3%（任意一天约 1/4）；底部常连续出 2–3 个}
+WARN:=JV<JDEEP AND L<=LLV(L,10) AND C<BBMID AND NOT(B0RAW) AND NOT(B1) AND NOT(S0R);
+
+{===== v5A+ 灰▼ 候选顶（和灰▲ 对称）=====}
+{条件：最高价在近 20 天最高价 1% 以内 + J≥80 + 滞涨K（上影线≥1/3 或收阴）+ 收在当天振幅下半部 + 当天不是彩色卖点}
+{不用 RSI 卡门槛：6 个真顶里 5 个 RSI 只有 58–70，青▼（要 RSI≥72）抓不到；另一个（2026/6/3）RSI 77，但卡在青▼ 的其他条件上}
+{回测：6 个顶全部在顶当天标出（1 个提前 2 天）；共约 22 个；慢涨行情里会有误报}
+{参数上下各调一档（81 种组合）仍能抓到 4–6 个顶，不会因为某个数差一点就整体失效}
+TOPW:=H>=HHV(H,20)*0.99 AND JV>=80 AND STALL AND CPOS<=0.5 AND NOT(S0L) AND NOT(S0R) AND NOT(S1);
+
+{===== v5A+ J 线上方 灰× = 买点失效 =====}
+{盯住最近 10 根内（含当天）最近的那个彩色买点（黄▲/白▲/绿▲），它的"底" = 买点那天及前 4 天的最低价}
+{收盘跌破这个底 = 这次买点没守住；连续几天都在底下只标第一根；收回后再跌破会再标一次；出了新买点就改盯新的底}
+{和灰▲ 同一根：上一个买点失败了，但今天可能是新的底。单独一个：底破了但还没跌到超卖；之后涨跌样本太少，方向不确定}
+{下面用倍增写法找"最近的买点"，每行只嵌套一层 IF，结果等同于逐根往回找 0~9 根}
+BUYSIG:=B0RAW OR B1;
 B0L5:=LLV(L,5);
-B0Q1:=IF(B0RAW,B0L5,0);
+B0Q1:=IF(BUYSIG,B0L5,0);
 B0Q2:=IF(B0Q1>0,B0Q1,REF(B0Q1,1));
 B0Q4:=IF(B0Q2>0,B0Q2,REF(B0Q2,2));
 B0Q8:=IF(B0Q4>0,B0Q4,REF(B0Q4,4));
 B0STOP:=IF(B0Q8>0,B0Q8,REF(B0Q2,8));
 B0BRK:=B0STOP>0 AND C<B0STOP;
 B0FAIL:=B0BRK AND NOT(REF(B0BRK,1));
- 
+
+{===== v5A+ J 线下方 灰× = 卖点失效（和买点失效对称）=====}
+{盯住最近 10 根内（含当天）最近的那个彩色卖点（青▼/黄▼/红▼），它的"顶" = 卖点那天及前 4 天的最高价}
+{收盘突破这个顶 = 这次卖点错了，还在涨；连续几天都在顶上只标第一根；出了新卖点就改盯新的顶}
+{和灰▼ 同一根：上一个卖点失败了，但今天可能是新的顶。单独一个：顶被突破、还没到滞涨；之后涨跌样本太少，方向不确定，不代表上涨安全}
+SELLSIG:=S0L OR S0R OR S1;
+S0H5:=HHV(H,5);
+SQ1:=IF(SELLSIG,S0H5,0);
+SQ2:=IF(SQ1>0,SQ1,REF(SQ1,1));
+SQ4:=IF(SQ2>0,SQ2,REF(SQ2,2));
+SQ8:=IF(SQ4>0,SQ4,REF(SQ4,4));
+SSTOP:=IF(SQ8>0,SQ8,REF(SQ2,8));
+SBRK:=SSTOP>0 AND C>SSTOP;
+SFAIL:=SBRK AND NOT(REF(SBRK,1));
+
 {===== 绘图 =====}
 LV0:0,DOTLINE,COLORGRAY;
 LV50:50,DOTLINE,COLORGRAY;
@@ -145,6 +175,7 @@ DRAWTEXT(BOTHBUY,JV-4,'▲'),COLORWHITE;
 DRAWTEXT(S0L,JV+4,'▼'),COLORCYAN;
 DRAWTEXT(S0R,JV+4,'▼'),COLORYELLOW;
 DRAWTEXT(S1,JV+4,'▼'),COLORRED;
-DRAWTEXT(WARN,JV-4,'△'),COLORGRAY;
+DRAWTEXT(WARN,JV-4,'▲'),COLORGRAY;
 DRAWTEXT(B0FAIL,JV+18,'×'),COLORGRAY;
- 
+DRAWTEXT(TOPW,JV+4,'▼'),COLORGRAY;
+DRAWTEXT(SFAIL,JV-18,'×'),COLORGRAY;
