@@ -6,10 +6,11 @@
 {v5A+（2026-12-19）在原版基础上新增 2 种灰色标记（灰色 = 辅助信息，不是买卖点）：}
 {  灰▲ = 候选底：当天收盘时看起来可能是底，还没确认}
 {  灰▼ = 候选顶：当天收盘时看起来可能是顶，还没确认}
+{  实心 = 强，空心 = 弱（按 ADX 能量 + MA50 斜率综合打分，见文件下方"综合打分"一段）；WEAKON 改成 0 就只画实心的}
 {对原版的改动只有两处：① S0L 冷却改为只数画出来的青▼（修连环吞）；② S0R 的"RSI≥50"放宽为"今天 RSI≥50 或前 3 根内 RSI 曾≥55"}
-{想回到原版：S0L 段删掉 S0L1 到 S0L8 这 8 行，最后一行里的 S0L8 改成 S0LRAW；S0R 段把 (RSIV>=50 OR RSIHI3>=55) 换回 RSIV>=50；删掉 v5A+ 各段和最后 2 行 DRAWTEXT，再在红▼ 那行后面加回 DRAWTEXT(S0L,JV+4,'▼'),COLORCYAN}
+{想回到原版：S0L 段删掉 S0L1 到 S0L8 这 8 行，最后一行里的 S0L8 改成 S0LRAW；S0R 段把 (RSIV>=50 OR RSIHI3>=55) 换回 RSIV>=50；删掉 v5A+ 各段和最后 4 行 DRAWTEXT，再在红▼ 那行后面加回 DRAWTEXT(S0L,JV+4,'▼'),COLORCYAN}
 {所有标记在当天收盘前都是临时的，盘中可能出现又消失，以收盘为准；盘中成交量还没走完，盘中看到的灰▲/灰▼ 收盘后可能变成彩色箭头}
-{以下回测数字全部来自 QQQ 2025/10–2026/12 一段样本（9 个底、6 个顶），样本很小，只说明方向，不保证换股票或换时间也一样}
+{灰▲/灰▼ 条件本身的回测来自 QQQ 2025/10–2026/12 一段样本（9 个底、6 个顶），只说明方向；实心/空心的打分另用约 12700 根日线的大样本验证过}
 
 {===== 阈值（周期类参数直接写在函数里：KDJ 9/3/3，RSI 14，ATR 14，BB 20，均量 10）=====}
 RSITH:=0.3;
@@ -137,6 +138,37 @@ WARN:=WRAW AND (REF(COUNT(WRAW,2),1)=0 OR L<=REF(LLV(L,2),1)-0.3*ATRV);
 {原青▼ S0L（急涨过热、RSI≥72）也画成灰▼，不再单独用青色}
 TOPW:=(H>=HHV(H,20)*0.99 AND JV>=80 AND STALL AND CPOS<=0.5 AND NOT(S0R) AND NOT(S1)) OR S0L;
 
+{===== v5A+ 综合打分分强弱（2026-12-20 用大样本重做）=====}
+{两条证据相加，没有哪一条能单独一票否决，一条弱可以被另一条补回来：}
+{  证据1 ADX 趋势能量，只看力量不看方向，20 算中性，每高 10 加 1 分}
+{  证据2 MA50 斜率，近 5 天 50 日均线走了几个 ATR，往上走加分、往下走减分，每 0.5 个 ATR 算 1 分}
+{  总分 SCORE 不小于 0 画实心，小于 0 画空心}
+{回测样本：SPX、NDX 1999–2018，GOOG 2004–2013，QQQ、AVGO 近一年，约 12700 根日线，302 个真底、255 个真顶}
+{权重只用 SPX、NDX 2010 年以前定，之后的年份和别的标的当考试}
+{  灰▲ 考试段：实心 345 个，37% 落在真底上，之后 10 天先涨 2 个 ATR 的 48%；空心 198 个，28% 和 37%}
+{  灰▲ 在 SPX、NDX、GOOG 三个大样本里各自都是实心更好；能抓到的真底约 7 成在实心里，3 成在空心里，所以空心照样画}
+{  灰▼ 考试段：实心 401 个，18% 和 34%；空心 100 个，11% 和 22%}
+{  注意：随便挑一天，之后 10 天先跌 2 个 ATR 的概率本来就约 32%，所以实心灰▼ 也只是"不比随便猜差"，空心灰▼ 比随便猜还差}
+{  旧版"灰▼ 在 ADX<20 时更强"是小样本得出的，大样本里不成立，已改掉}
+{  单条证据作用都不大，加了更多证据（成交量、影线、RSI 等）在考试段反而变差，所以只留这两条}
+ADXN:=20;
+WEAKON:=1;
+UPM:=H-REF(H,1);
+DNM:=REF(L,1)-L;
+PDM:=IF(UPM>DNM AND UPM>0,UPM,0);
+MDM:=IF(DNM>UPM AND DNM>0,DNM,0);
+PDI:=IF(ATRV>0,SMA(PDM,14,1)/ATRV*100,0);
+MDI:=IF(ATRV>0,SMA(MDM,14,1)/ATRV*100,0);
+DXV:=IF(PDI+MDI>0,ABS(PDI-MDI)/(PDI+MDI)*100,0);
+ADXV:=SMA(DXV,14,1);
+MA50V:=MA(C,50);
+M50S:=IF(ATRV>0,(MA50V-REF(MA50V,5))/ATRV,0);
+SCORE:=(ADXV-ADXN)/10+M50S/0.5;
+WARNS:=WARN AND SCORE>=0;
+WARNW:=WARN AND SCORE<0 AND WEAKON=1;
+TOPS:=TOPW AND SCORE>=0;
+TOPWK:=TOPW AND SCORE<0 AND WEAKON=1;
+
 {===== 绘图 =====}
 LV0:0,DOTLINE,COLORGRAY;
 LV50:50,DOTLINE,COLORGRAY;
@@ -147,5 +179,7 @@ DRAWTEXT(B1 AND NOT(BOTHBUY),JV-4,'▲'),COLORGREEN;
 DRAWTEXT(BOTHBUY,JV-4,'▲'),COLORWHITE;
 DRAWTEXT(S0R,JV+4,'▼'),COLORYELLOW;
 DRAWTEXT(S1,JV+4,'▼'),COLORRED;
-DRAWTEXT(WARN,JV-4,'▲'),COLORGRAY;
-DRAWTEXT(TOPW,JV+4,'▼'),COLORGRAY;
+DRAWTEXT(WARNS,JV-4,'▲'),COLORGRAY;
+DRAWTEXT(TOPS,JV+4,'▼'),COLORGRAY;
+DRAWTEXT(WARNW,JV-4,'△'),COLORGRAY;
+DRAWTEXT(TOPWK,JV+4,'▽'),COLORGRAY;
